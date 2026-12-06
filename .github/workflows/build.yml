@@ -95,7 +95,7 @@ jobs:
         with:
           cuda: "13.0.0"
           method: "network"
-          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "thrust", "visual_studio_integration"]'
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "cccl", "visual_studio_integration"]'
 
       - name: Cache CUDA compilation
         uses: ggml-org/ccache-action@v1.2.21
@@ -114,11 +114,16 @@ jobs:
           if (-not $vsPath) { throw "Visual Studio C++ tools not found" }
           & "$vsPath\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
 
+          $cudaPath = "${{ steps.cuda-toolkit.outputs.CUDA_PATH }}" -replace '\\', '/'
+          $ccclInc = "$cudaPath/include/cccl"
+          $env:INCLUDE = "${{ steps.cuda-toolkit.outputs.CUDA_PATH }}\include\cccl;$env:INCLUDE"
+
           mkdir build
           cd build
           cmake .. -DCMAKE_CXX_FLAGS='/bigobj' -G Ninja -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_BUILD_TYPE=Release `
             -DSD_CUDA=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache `
-            -DSD_BUILD_SHARED_LIBS=ON -DCMAKE_CUDA_ARCHITECTURES="75" -DCMAKE_CUDA_FLAGS='-Xcudafe "--diag_suppress=177" -Xcudafe "--diag_suppress=550"' `
+            -DSD_BUILD_SHARED_LIBS=ON -DCMAKE_CUDA_ARCHITECTURES="75" `
+            -DCMAKE_CUDA_FLAGS="-I`"$ccclInc`" -Xcudafe `"--diag_suppress=177`" -Xcudafe `"--diag_suppress=550`"" `
             -DGGML_NATIVE=OFF -DSD_BUILD_SHARED_GGML_LIB=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON `
             -DSD_OPENSSL=ON -DSD_BUILD_BORINGSSL=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
