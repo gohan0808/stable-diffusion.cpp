@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - master
+      - main
       - ci
     paths:
       [
@@ -95,7 +96,7 @@ jobs:
         with:
           cuda: "13.0.0"
           method: "network"
-          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "cccl", "visual_studio_integration"]'
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "crt", "visual_studio_integration"]'
 
       - name: Cache CUDA compilation
         uses: ggml-org/ccache-action@v1.2.21
@@ -114,16 +115,15 @@ jobs:
           if (-not $vsPath) { throw "Visual Studio C++ tools not found" }
           & "$vsPath\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
 
-          $cudaPath = "${{ steps.cuda-toolkit.outputs.CUDA_PATH }}" -replace '\\', '/'
-          $ccclInc = "$cudaPath/include/cccl"
-          $env:INCLUDE = "${{ steps.cuda-toolkit.outputs.CUDA_PATH }}\include\cccl;$env:INCLUDE"
+          $cudaRoot = "${{ steps.cuda-toolkit.outputs.CUDA_PATH }}"
+          $env:INCLUDE = "$cudaRoot\include;$cudaRoot\include\cccl;$env:INCLUDE"
 
           mkdir build
           cd build
           cmake .. -DCMAKE_CXX_FLAGS='/bigobj' -G Ninja -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_BUILD_TYPE=Release `
             -DSD_CUDA=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache `
-            -DSD_BUILD_SHARED_LIBS=ON -DCMAKE_CUDA_ARCHITECTURES="75" `
-            -DCMAKE_CUDA_FLAGS="-I`"$ccclInc`" -Xcudafe `"--diag_suppress=177`" -Xcudafe `"--diag_suppress=550`"" `
+            -DSD_BUILD_SHARED_LIBS=ON -DCMAKE_CUDA_ARCHITECTURES="75" -DCMAKE_CUDA_STANDARD=17 `
+            -DCMAKE_CUDA_FLAGS='-Xcudafe "--diag_suppress=177" -Xcudafe "--diag_suppress=550"' `
             -DGGML_NATIVE=OFF -DSD_BUILD_SHARED_GGML_LIB=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON `
             -DSD_OPENSSL=ON -DSD_BUILD_BORINGSSL=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -137,13 +137,13 @@ jobs:
 
       - name: Get commit hash
         id: commit
-        if: ${{ ( github.event_name == 'push' && github.ref == 'refs/heads/master' ) || github.event.inputs.create_release == 'true' }}
+        if: ${{ ( github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') ) || github.event.inputs.create_release == 'true' }}
         shell: bash
         run: echo "short=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Pack artifacts
         id: pack_artifacts
-        if: ${{ ( github.event_name == 'push' && github.ref == 'refs/heads/master' ) || github.event.inputs.create_release == 'true' }}
+        if: ${{ ( github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') ) || github.event.inputs.create_release == 'true' }}
         run: |
           $filePath = ".\build\bin\Release\*"
           if (Test-Path $filePath) {
@@ -168,15 +168,19 @@ jobs:
 
       - name: Copy and pack Cuda runtime
         id: pack_cuda_runtime
-        if: ${{ ( github.event_name == 'push' && github.ref == 'refs/heads/master' ) || github.event.inputs.create_release == 'true' }}
+        if: ${{ ( github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') ) || github.event.inputs.create_release == 'true' }}
         run: |
-          echo "Cuda install location: ${{steps.cuda-toolkit.outputs.CUDA_PATH}}"
-          $dst='.\build\bin\cudart\'
-          robocopy "${{steps.cuda-toolkit.outputs.CUDA_PATH}}\bin" $dst cudart64_*.dll cublas64_*.dll cublasLt64_*.dll
+          $cudaPath = "${{ steps.cuda-toolkit.outputs.CUDA_PATH }}"
+          echo "Cuda install location: $cudaPath"
+          $dst = '.\build\bin\cudart\'
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          $dlls = Get-ChildItem -Path "$cudaPath\bin" -Recurse -Include "cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll"
+          if (-not $dlls) { throw "No CUDA runtime DLLs found under $cudaPath\bin" }
+          $dlls | Copy-Item -Destination $dst -Force
           7z a cudart-sd-bin-win-cu13-x64.zip $dst\*
 
       - name: Upload Cuda runtime
-        if: ${{ ( github.event_name == 'push' && github.ref == 'refs/heads/master' ) || github.event.inputs.create_release == 'true' }}
+        if: ${{ ( github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') ) || github.event.inputs.create_release == 'true' }}
         uses: actions/upload-artifact@v6
         with:
           name: sd-cudart-sd-bin-win-cu13-x64.zip
@@ -184,7 +188,7 @@ jobs:
             cudart-sd-bin-win-cu13-x64.zip
 
       - name: Upload artifacts
-        if: ${{ ( github.event_name == 'push' && github.ref == 'refs/heads/master' ) || github.event.inputs.create_release == 'true' }}
+        if: ${{ ( github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') ) || github.event.inputs.create_release == 'true' }}
         uses: actions/upload-artifact@v6
         with:
           name: sd-${{ env.BRANCH_NAME }}-${{ steps.commit.outputs.short }}-bin-win-cuda13-x64.zip
@@ -192,7 +196,7 @@ jobs:
             sd-${{ env.BRANCH_NAME }}-${{ steps.commit.outputs.short }}-bin-win-cuda13-x64.zip
 
   release:
-    if: ${{ ( github.event_name == 'push' && github.ref == 'refs/heads/master' ) || github.event.inputs.create_release == 'true' }}
+    if: ${{ ( github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') ) || github.event.inputs.create_release == 'true' }}
 
     runs-on: ubuntu-latest
 
@@ -228,7 +232,7 @@ jobs:
 
       - name: Create release
         id: create_release
-        if: ${{ github.event_name == 'workflow_dispatch' || github.ref_name == 'master' }}
+        if: ${{ github.event_name == 'workflow_dispatch' || github.ref_name == 'master' || github.ref_name == 'main' }}
         uses: actions/github-script@v9
         env:
           RELEASE_TAG: ${{ format('{0}-{1}-{2}', env.BRANCH_NAME, steps.commit_count.outputs.count, steps.commit.outputs.short) }}
@@ -246,7 +250,7 @@ jobs:
 
       - name: Upload release
         id: upload_release
-        if: ${{ github.event_name == 'workflow_dispatch' || github.ref_name == 'master' }}
+        if: ${{ github.event_name == 'workflow_dispatch' || github.ref_name == 'master' || github.ref_name == 'main' }}
         uses: actions/github-script@v9
         env:
           RELEASE_ID: ${{ steps.create_release.outputs.id }}
