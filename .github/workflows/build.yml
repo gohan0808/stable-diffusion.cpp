@@ -96,7 +96,6 @@ jobs:
         with:
           cuda: "13.0.0"
           method: "network"
-          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "crt", "visual_studio_integration"]'
 
       - name: Cache CUDA compilation
         uses: ggml-org/ccache-action@v1.2.21
